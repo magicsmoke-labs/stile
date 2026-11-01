@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isScanner() {
+      return isAuthenticated() && 
+        (getUserData().role in ['scanner', 'admin']);
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        getUserData().role == 'admin';
+    }
+
+    // ── USERS ──
+    match /users/{userId} {
+      allow read: if isAuthenticated() && request.auth.uid == userId;
+      allow create: if isAuthenticated() 
+                    && request.auth.uid == userId 
+                    && request.resource.data.role == 'pending';
+      allow update, delete, list: if isAdmin();
+      allow read: if isAdmin();
+    }
+
+    // ── EVENTS ──
+    match /events/{eventId} {
+      allow read: if isAuthenticated();
+      allow write: if isAdmin();
+
+      match /attendees/{attendeeId} {
+        allow read, update: if isScanner();
+        allow create, delete: if isAdmin();
+      }
+
+      // Covers /events/{eventId}/logs, audit_logs, scan_logs, activity
+      match /{logCollection}/{logId} {
+        allow read: if isScanner();
+        allow create: if isScanner();
+        allow update, delete: if isAdmin();
+      }
+    }
+
+    // ── COLLECTION GROUP SUPPORT (if query is collectionGroup or top-level) ──
+    match /{path=**}/logs/{logId} {
+      allow read, create: if isScanner();
+    }
+    match /{path=**}/audit_logs/{logId} {
+      allow read, create: if isScanner();
+    }
+    match /{path=**}/scan_logs/{logId} {
+      allow read, create: if isScanner();
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
